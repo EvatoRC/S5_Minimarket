@@ -1,0 +1,210 @@
+===============================================================================
+MINIMARKET PLUS - PBY2202 - EXPERIENCIA 2 - SEMANA 5
+Ejecutando y analizando pruebas unitarias en microservicios con JUnit
+Documentacion de los cambios (los archivos .java van sin comentarios)
+===============================================================================
+
+Grupo: Felipe Penaloza, Luis Rebolledo, Joaquin Gomez
+Base: mismo proyecto de la Semana 4 (MiniMarket Plus) + 2 metodos de negocio
+nuevos + 2 clases de prueba nuevas.
+
+-------------------------------------------------------------------------------
+1. RESUMEN DE LO QUE SE AGREGO RESPECTO A LA SEMANA 4
+-------------------------------------------------------------------------------
+
+En la Semana 4 se configuro el entorno (JUnit 5 + Mockito + JaCoCo 0.8.12) y se
+escribieron 29 pruebas que validaban Usuario, Venta (calcularTotal,
+hayStockSuficiente) y las relaciones del modelo. La cobertura de partida fue de
+91,7% de instrucciones.
+
+En la Semana 5 el foco se traslada a las entidades Carrito e Inventario, que es
+lo que pide la pauta. Para poder probar "logica de negocio" (criterio 2 de la
+pauta) y no solo CRUD, se agregaron dos metodos de negocio nuevos, siguiendo el
+mismo patron que en la Semana 4 se uso para VentaServiceImpl:
+
+  - CarritoServiceImpl.agregarProducto(...)  -> valida stock antes de agregar.
+  - InventarioServiceImpl.esMovimientoValido(...) y registrarMovimiento(...)
+        -> validan que el movimiento tenga tipo y cantidad correctos.
+
+Sobre esos metodos se construyeron las dos clases de prueba nuevas.
+
+-------------------------------------------------------------------------------
+2. CAMBIOS EN EL CODIGO PRINCIPAL (src/main)
+-------------------------------------------------------------------------------
+
+A) service/CarritoService.java
+   - Se agrego a la interfaz el metodo:  Carrito agregarProducto(Carrito carrito);
+
+B) service/impl/CarritoServiceImpl.java
+   - Se inyecto ProductoRepository (antes solo tenia CarritoRepository), porque
+     para validar stock hay que ir a buscar el Producto real.
+   - Se implemento agregarProducto(Carrito) con estas reglas:
+       1) Si el carrito o su producto son nulos -> IllegalArgumentException.
+       2) Si la cantidad es nula o <= 0         -> IllegalArgumentException.
+       3) Si el producto no existe en el repo   -> RuntimeException.
+       4) Si el stock del producto < cantidad   -> IllegalStateException.
+       5) Si hay stock suficiente               -> guarda y retorna el carrito.
+
+C) service/InventarioService.java
+   - Se agregaron a la interfaz:
+       boolean esMovimientoValido(Inventario inventario);
+       Inventario registrarMovimiento(Inventario inventario);
+
+D) service/impl/InventarioServiceImpl.java
+   - esMovimientoValido(Inventario): retorna false si el inventario es nulo, si
+     tipoMovimiento es nulo o esta vacio/en blanco, o si cantidad es nula o <= 0.
+     Retorna true solo cuando todos los campos obligatorios son validos.
+   - registrarMovimiento(Inventario): si el movimiento NO es valido lanza
+     IllegalArgumentException; si es valido, guarda y retorna.
+
+Nota: el resto de los servicios y entidades NO se modificaron.
+
+-------------------------------------------------------------------------------
+3. CLASES DE PRUEBA NUEVAS (src/test)
+-------------------------------------------------------------------------------
+
+Ambas clases usan @ExtendWith(MockitoExtension.class), @Mock para los
+repositorios, @InjectMocks para el servicio y patron AAA (Arrange-Act-Assert),
+igual que las pruebas del profe de la Semana 4. Se usan constantes en vez de
+numeros "magicos" y tolerancia (DELTA = 0.001) en las comparaciones de precio.
+
+============================================================
+3.1 CarritoServiceImplTest.java
+    (src/test/java/com/minimarket/service/impl/)
+============================================================
+
+testAgregarProducto_AgregaCuandoHayStockSuficiente
+   Que valida: con stock 10 y cantidad 5, agregarProducto guarda y retorna el
+   carrito. Verifica que se llamo a productoRepository.findById y a
+   carritoRepository.save, y con verifyNoMoreInteractions confirma que no hubo
+   llamadas inesperadas al repositorio.
+   Pauta: Paso 2 - disponibilidad de stock (caso valido). Criterio 2.
+
+testAgregarProducto_LanzaExcepcionCuandoStockInsuficiente
+   Que valida: con stock 10 y cantidad 20 se lanza IllegalStateException y el
+   carrito NO se guarda (verify never save).
+   Pauta: Paso 2 - disponibilidad de stock (caso invalido). Criterio 2.
+
+testAgregarProducto_LanzaExcepcionEnDistintasCombinacionesSinStock  (@ParameterizedTest)
+   Que valida: con @CsvSource prueba varias combinaciones (10/11, 10/50, 1/2)
+   donde la cantidad supera el stock; en todas debe lanzar IllegalStateException
+   y nunca guardar. Reduce duplicacion (mejora pedida por el profe en la S4).
+
+testAgregarProducto_StockCeroEsInsuficiente
+   Que valida: caso limite stock = 0 y cantidad 1 -> IllegalStateException.
+   (Caso borde pedido en el feedback de la S4.)
+
+testAgregarProducto_LanzaExcepcionCuandoProductoNoExiste
+   Que valida: si productoRepository.findById retorna vacio, se lanza
+   RuntimeException y no se guarda. (Escenario de excepcion de repositorio.)
+
+testAgregarProducto_LanzaExcepcionCuandoCantidadEsInvalida
+   Que valida: cantidad = 0 lanza IllegalArgumentException ANTES de tocar el
+   repositorio (verify never findById, never save).
+
+testAgregarProducto_RelacionProductoUsuarioEsCorrecta
+   Que valida: tras agregar, el usuario del carrito es el correcto ("comprador")
+   y el producto es el correcto ("Pan"), comparando ademas el precio con
+   tolerancia DELTA.
+   Pauta: Paso 2 - validacion de relacion Producto-Usuario. Criterio 4.
+
+testFindByUsuarioId_RetornaCarritosDelUsuario
+   Que valida: findByUsuarioId retorna los carritos del usuario esperado.
+   Refuerza la relacion Carrito-Usuario y la cobertura del servicio.
+
+============================================================
+3.2 InventarioServiceImplTest.java
+    (src/test/java/com/minimarket/service/impl/)
+============================================================
+
+testEsMovimientoValido_RetornaTrueConDatosCompletos
+   Que valida: tipoMovimiento = "Entrada" y cantidad = 20 -> movimiento valido.
+   Pauta: Paso 3 - informacion de movimiento (caso valido). Criterio 2.
+
+testEsMovimientoValido_RetornaFalseConTipoMovimientoNulo
+   Que valida: tipoMovimiento nulo -> invalido.
+   Pauta: Paso 3 - campos no nulos.
+
+testEsMovimientoValido_RetornaFalseConTipoMovimientoVacio
+   Que valida: tipoMovimiento "   " (vacio/en blanco) -> invalido.
+   Pauta: Paso 3 - campos no vacios.
+
+testEsMovimientoValido_RetornaFalseConCantidadNula
+   Que valida: cantidad nula -> invalido.
+   Pauta: Paso 3 - campos no nulos.
+
+testEsMovimientoValido_RetornaFalseConCantidadNoPositiva  (@ParameterizedTest)
+   Que valida: con @ValueSource prueba cantidad 0, -1 y -50; todas invalidas.
+   (Casos borde + parametrizacion, ambos pedidos en el feedback de la S4.)
+
+testRegistrarMovimiento_GuardaCuandoEsValido
+   Que valida: un movimiento valido se guarda; verify sobre save.
+   Criterio 2.
+
+testRegistrarMovimiento_LanzaExcepcionCuandoEsInvalido
+   Que valida: un movimiento con tipoMovimiento nulo lanza
+   IllegalArgumentException y NO se guarda (verify never save).
+
+testRelacionProductoInventario_ProductoAsociadoEsCorrecto
+   Que valida: el producto asociado al inventario es el correcto ("Aceite",
+   id 3, precio 2500.0 con tolerancia DELTA).
+   Pauta: Paso 3 - validacion de relacion Producto-Inventario. Criterio 4.
+
+testFindByProductoId_RetornaMovimientosDelProducto
+   Que valida: findByProductoId retorna los movimientos del producto esperado.
+   Refuerza la relacion Inventario-Producto y la cobertura del servicio.
+
+-------------------------------------------------------------------------------
+4. TRAZABILIDAD: METODO PROBADO -> ARCHIVO DE ORIGEN
+   (esto responde la observacion del profe sobre trazabilidad tecnica)
+-------------------------------------------------------------------------------
+
+agregarProducto        -> src/main/java/com/minimarket/service/impl/CarritoServiceImpl.java
+findByUsuarioId        -> src/main/java/com/minimarket/service/impl/CarritoServiceImpl.java
+esMovimientoValido     -> src/main/java/com/minimarket/service/impl/InventarioServiceImpl.java
+registrarMovimiento    -> src/main/java/com/minimarket/service/impl/InventarioServiceImpl.java
+findByProductoId       -> src/main/java/com/minimarket/service/impl/InventarioServiceImpl.java
+relaciones de entidad  -> src/main/java/com/minimarket/entity/{Carrito,Inventario,Producto,Usuario}.java
+
+-------------------------------------------------------------------------------
+5. COMO EJECUTAR Y SACAR LA EVIDENCIA (antes / despues)
+-------------------------------------------------------------------------------
+
+Importante: usar JDK Temurin 17 (el pom declara java.version 17). Con Java 24/21
+puede fallar Lombok.
+
+Comando para correr todas las pruebas y generar el reporte de cobertura:
+
+    mvn clean test
+
+Despues de eso:
+
+  - Resumen en consola (cuantas pruebas, fallos, errores) -> sacar pantallazo.
+  - Reporte HTML de JaCoCo: abrir en el navegador:
+        target/site/jacoco/index.html
+    Sacar pantallazo del % total y del detalle de
+    com.minimarket.service.impl (Carrito e Inventario).
+  - Reportes de texto por clase: target/surefire-reports/
+
+Para el informe (que haremos despues con los pantallazos):
+  - Evidencia "ANTES":  estado/cobertura con el proyecto de la Semana 4.
+  - Evidencia "DESPUES": estado/cobertura con estas pruebas nuevas agregadas.
+
+-------------------------------------------------------------------------------
+6. EXCLUSIONES DE COBERTURA (JaCoCo) - justificacion
+   (responde la observacion del profe sobre justificar exclusiones)
+-------------------------------------------------------------------------------
+
+En el pom.xml, JaCoCo excluye de la medicion:
+  - **/MinimarketApplication.class  -> clase de arranque de Spring, sin logica.
+  - **/controller/**                -> capa web; se prueba con pruebas de
+                                       integracion, no unitarias.
+  - **/security/**                  -> configuracion de Spring Security; se
+                                       valido en las Semanas 2-3, no es objeto
+                                       de esta actividad de pruebas unitarias.
+El alcance medido es entonces entity + service.impl, que es donde vive la
+logica de negocio que pide la pauta.
+
+===============================================================================
+FIN DEL DOCUMENTO
+===============================================================================
